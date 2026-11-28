@@ -1,4 +1,4 @@
-local lib = LibStub:NewLibrary("LibAHTab-1-0", 5)
+local lib = LibStub:NewLibrary("LibAHTab-1-0", 6)
 
 if not lib or lib.internalState then return end
 
@@ -10,6 +10,35 @@ if WOW_PROJECT_ID ~= WOW_PROJECT_MAINLINE and WOW_PROJECT_ID ~= WOW_PROJECT_CAME
 end
 
 local tabIDErrorMessage = "tabID should be a string"
+
+-- Hide/show the Blizzard display frames directly instead of writing
+-- AuctionHouseFrame.displayMode (via SetDisplayMode or assignment). Any write
+-- from addon code taints that field, and ContainerFrameItemButton_OnClick reads
+-- it (AuctionHouseFrame:IsListingAuctions()) before calling UseContainerItem,
+-- so a bag right-click on an item that can't be auctioned gets
+-- ADDON_ACTION_FORBIDDEN while the AH is open.
+local function SetBlizzardDisplayShown(shown)
+  if shown then
+    local displayMode = AuctionHouseFrame:GetDisplayMode()
+    for _, subFrame in ipairs(displayMode or {}) do
+      AuctionHouseFrame[subFrame]:Show()
+    end
+    PanelTemplates_UpdateTabs(AuctionHouseFrame)
+    AuctionHouseFrame:UpdateTitle()
+  else
+    for _, mode in pairs(AuctionHouseFrameDisplayMode) do
+      for _, subFrame in ipairs(mode) do
+        AuctionHouseFrame[subFrame]:Hide()
+      end
+    end
+    for _, dialogName in ipairs(AuctionHouseFrameDialogs) do
+      AuctionHouseFrame[dialogName]:Hide()
+    end
+    for _, popup in ipairs(AuctionHouseFramePopups) do
+      StaticPopup_Hide(popup)
+    end
+  end
+end
 
 function lib:DoesIDExist(tabID)
   assert(type(tabID) == "string", tabIDErrorMessage)
@@ -38,6 +67,12 @@ function lib:CreateTab(tabID, attachedFrame, displayText, tabHeader)
         for _, tab in ipairs(lib.internalState.Tabs) do
           tab.frameRef:Hide()
           PanelTemplates_DeselectTab(tab)
+        end
+        if lib.internalState.selectedTab then
+          lib.internalState.selectedTab = nil
+          -- SetDisplayMode returns early when the mode didn't change, leaving
+          -- the Blizzard frames hidden by SetSelected
+          SetBlizzardDisplayShown(true)
         end
       end
     end)
@@ -86,8 +121,8 @@ function lib:SetSelected(tabID)
     error("Tab doesn't exist")
   end
 
-  AuctionHouseFrame:SetDisplayMode({})
-  AuctionHouseFrame.displayMode = nil
+  SetBlizzardDisplayShown(false)
+  lib.internalState.selectedTab = tabID
 
   for _, tab in ipairs(lib.internalState.Tabs) do
     tab.frameRef:Hide()
